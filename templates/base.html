@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#064e3b">
+  <title>{% block title %}Viksit Andhra{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Telugu:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-inner">
+      <div class="hero-top">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">🌿</span>
+          <div>
+            <h1>Viksit Andhra</h1>
+            <div class="tagline">Your Voice, Your Complaint, Our Responsibility.</div>
+          </div>
+        </div>
+        <select id="lang" class="lang-pill" aria-label="Language">
+          <option value="auto" selected>Auto</option>
+          <option value="en">EN</option>
+          <option value="te">తెలుగు</option>
+        </select>
+      </div>
+      <div class="disclaimer">Hackathon prototype · Not an official Government of Andhra Pradesh service.</div>
+    </div>
+  </header>
+
+  <nav class="main-nav" aria-label="Main navigation">
+    <a href="/" class="{{ 'active' if page == 'home' else '' }}">
+      <span class="nav-ico" aria-hidden="true">🎤</span>
+      <span class="nav-txt">Report</span>
+    </a>
+    <a href="/track" class="{{ 'active' if page == 'track' else '' }}">
+      <span class="nav-ico" aria-hidden="true">🔎</span>
+      <span class="nav-txt">Track</span>
+    </a>
+    <a href="/dashboard" class="{{ 'active' if page == 'dashboard' else '' }}">
+      <span class="nav-ico" aria-hidden="true">📊</span>
+      <span class="nav-txt">Dashboard</span>
+    </a>
+    <a href="/about" class="{{ 'active' if page == 'about' else '' }}">
+      <span class="nav-ico" aria-hidden="true">ℹ️</span>
+      <span class="nav-txt">About</span>
+    </a>
+  </nav>
+
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="site-footer">
+    Hackathon demo only · Not an official Government of Andhra Pradesh service · For emergencies call <strong>112</strong>.
+  </footer>
+
+  <script src="{{ url_for('static', filename='common.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

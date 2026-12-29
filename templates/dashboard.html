@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Viksit Andhra — Department Dashboard{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Department Dashboard</h2>
+  <p class="note">Demonstration dashboard only. Password-protected using ADMIN_PASSWORD in .env.</p>
+  <div class="row">
+    <input id="pw" type="password" placeholder="Admin password">
+    <button id="loadBtn" type="button">Open / refresh</button>
+    <button id="seedBtn" type="button" class="secondary">Load fictional samples</button>
+  </div>
+  <p class="note" style="margin:6px 0 0">Sample complaints are clearly labeled <strong>Fictional Sample</strong> and never replace real entries.</p>
+  <div id="dashMsg" class="note" style="margin-top:6px"></div>
+  <div id="stats" class="stats-grid"></div>
+</section>
+
+<section class="card">
+  <h3>Filters</h3>
+  <div class="row">
+    <select id="deptFilter" aria-label="Filter by department" style="flex:2;min-width:200px">
+      <option value="">All departments</option>
+      {% for d in departments %}
+      <option value="{{ d }}">{{ d }}</option>
+      {% endfor %}
+    </select>
+    <select id="statusFilter" aria-label="Filter by status" style="flex:1;min-width:160px">
+      <option value="">All statuses</option>
+      {% for s in statuses %}
+      <option value="{{ s }}">{{ s }}</option>
+      {% endfor %}
+    </select>
+    <select id="priFilter" aria-label="Filter by priority" style="flex:1;min-width:130px">
+      <option value="">All priorities</option>
+      <option>Urgent</option>
+      <option>High</option>
+      <option>Medium</option>
+      <option>Low</option>
+    </select>
+  </div>
+  <div class="row">
+    <input id="search" placeholder="Search ID, department, place, or description">
+    <button id="resetBtn" type="button" class="secondary">Reset filters</button>
+  </div>
+  <p id="filterCount" class="note"></p>
+</section>
+
+<section class="card">
+  <h3>Complaints Map</h3>
+  <div id="dashMap" class="map-box" style="height:320px"></div>
+  <p class="note" style="margin-top:8px">
+    <span style="color:#dc2626">●</span> Registered / Forwarded &nbsp;
+    <span style="color:#d97706">●</span> Under Review &nbsp;
+    <span style="color:#2563eb">●</span> In Progress &nbsp;
+    <span style="color:#059669">●</span> Resolved
+  </p>
+</section>
+
+<section class="card">
+  <h3>Complaints List</h3>
+  <div id="list"><p class="note">Enter the admin password and click Open / refresh to load complaints.</p></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let rows = [], unlocked = false, dashMap = null, markerLayer = null, markerByCid = {};
+
+if (window.L) {
+  dashMap = L.map('dashMap').setView([16.8, 81.5], 6);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(dashMap);
+  markerLayer = L.layerGroup().addTo(dashMap);
+} else {
+  $('dashMap').textContent = 'Map unavailable.';
+}
+
+$('loadBtn').onclick = load;
+$('seedBtn').onclick = seedSamples;
+$('pw').onkeydown = e => { if (e.key === 'Enter') load(); };
+$('search').oninput = render;
+$('deptFilter').onchange = () => unlocked ? load() : render();
+$('statusFilter').onchange = () => unlocked ? load() : render();
+$('priFilter').onchange = () => unlocked ? load() : render();
+$('resetBtn').onclick = () => {
+  $('deptFilter').value = '';
+  $('statusFilter').value = '';
+  $('priFilter').value = '';
+  $('search').value = '';
+  unlocked ? load() : render();
+};
+
+function currentFilterParams() {
+  const p = new URLSearchParams();
+  if ($('deptFilter').value) p.set('department', $('deptFilter').value);
+  if ($('statusFilter').value) p.set('status', $('statusFilter').value);
+  if ($('priFilter').value) p.set('priority', $('priFilter').value);
+  const qs = p.toString();
+  return qs ? '?' + qs : '';
+}
+
+async function load() {
+  try {
+    rows = await api('/api/admin/complaints' + currentFilterParams());
+    const s = await api('/api/admin/stats');
+    unlocked = true;
+    $('dashMsg').textContent = '';
+    $('stats').innerHTML = [
+      ['Total', s.total],
+      ['Pending', s.pending],
+      ['Under Review', s.review],
+      ['In Progress', s.progress],
+      ['Resolved', s.resolved],
+      ['Urgent', s.urgent]
+    ].map(([label, val]) => `<div class="stat-tile"><strong>${Math.round(val || 0)}</strong><span>${label}</span></div>`).join('');
+    render();
+  } catch (e) {
+    unlocked = false;
+    $('dashMsg').textContent = e.message;
+    $('stats').innerHTML = '';
+    $('list').textContent = '';
+    if (markerLayer) markerLayer.clearLayers();
+    $('filterCount').textContent = '';
+  }
+}
+
+function updateMap(filtered) {
+  if (!dashMap || !markerLayer) return 0;
+  markerLayer.clearLayers();
+  markerByCid = {};
+  const bounds = [];
+  filtered.forEach(c => {
+    if (c.lat == null || c.lng == null) return;
+    const lat = Number(c.lat), lng = Number(c.lng);
+    if (Number.isNaN(lat) || Number.isNaN(lng)) return;
+    const col = STATUS_COLOR[Math.max(0, ST.indexOf(c.status))];
+    const m = L.circleMarker([lat, lng], {
+      radius: 9,
+      color: '#fff',
+      weight: 2,
+      fillColor: col,
+      fillOpacity: 0.9
+    });
+    m.bindPopup(
+      `<strong>${esc(c.cid)}</strong> (${esc(c.priority)})<br>` +
+      `${esc(c.department)}<br>` +
+      `<em>${esc(c.status)}</em><br>` +
+      `📍 ${esc(c.location)}<br>` +
+      `<a href="/track?id=${encodeURIComponent(c.cid)}">Open tracking view</a>`
+    );
+    m.addTo(markerLayer);
+    markerByCid[c.cid] = m;
+    bounds.push([lat, lng]);
+  });
+  if (bounds.length === 1) {
+    dashMap.setView(bounds[0], 14);
+  } else if (bounds.length > 1) {
+    dashMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+  }
+  return bounds.length;
+}
+
+function focusOnMap(cid) {
+  const m = markerByCid[cid];
+  if (!m || !dashMap) return;
+  dashMap.setView(m.getLatLng(), 15);
+  m.openPopup();
+  $('dashMap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+function render() {
+  const f = $('search').value.trim().toLowerCase();
+  const filtered = rows.filter(c =>
+    [c.cid, c.department, c.location, c.description].join(' ').toLowerCase().includes(f)
+  );
+  const pinned = updateMap(filtered);
+  $('filterCount').textContent = unlocked
+    ? `Showing ${filtered.length} complaint(s) · ${pinned} pinned on map`
+    : '';
+
+  if (!unlocked) return;
+  if (!filtered.length) {
+    $('list').innerHTML = '<p class="note">No complaints match your filters.</p>';
+    return;
+  }
+  $('list').innerHTML = filtered.map(c => {
+    const col = STATUS_COLOR[Math.max(0, ST.indexOf(c.status))];
+    const hasCoords = c.lat != null && c.lng != null;
+    const mapBtns = hasCoords
+      ? `<button type="button" class="secondary" style="padding:4px 10px;font-size:12px" onclick="focusOnMap('${esc(c.cid)}')">Show on map</button> ` +
+        `<a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${+c.lat}&mlon=${+c.lng}#map=17/${+c.lat}/${+c.lng}">OSM</a>`
+      : '';
+    return `<div class="card">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+        <strong style="color:${col}">● ${esc(c.cid)} ${c.is_sample ? '<span class="badge badge-sample">Fictional Sample</span>' : ''}</strong>
+        <span class="note">${esc(c.priority)} · <a href="/track?id=${encodeURIComponent(c.cid)}">Track view</a></span>
+      </div>
+      <div><strong>${esc(c.department)}</strong></div>
+      <p style="margin:6px 0">${esc(c.description)}</p>
+      <div class="note">📍 ${esc(c.location)} ${mapBtns}</div>
+      <div class="row" style="margin-top:8px">
+        <select id="s${c.id}" style="flex:1;min-width:180px">${ST.map(s => `<option ${s === c.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+        <input id="r${c.id}" value="${esc(c.remarks)}" placeholder="Remarks" style="flex:2;min-width:180px">
+        <button type="button" onclick="save(${c.id}, '${esc(c.cid)}')">Update</button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function seedSamples() {
+  try {
+    const r = await api('/api/admin/seed-samples', 'POST', {});
+    await load();
+    $('dashMsg').textContent = r.message;
+  } catch (e) {
+    $('dashMsg').textContent = e.message;
+  }
+}
+
+async function save(id, cid) {
+  try {
+    await api('/api/admin/complaints/' + encodeURIComponent(cid), 'PATCH', {
+      status: $('s' + id).value,
+      remarks: $('r' + id).value
+    });
+    load();
+  } catch (e) {
+    $('dashMsg').textContent = e.message;
+  }
+}
+</script>
+{% endblock %}

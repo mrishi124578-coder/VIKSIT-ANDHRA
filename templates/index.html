@@ -1,0 +1,408 @@
+{% extends "base.html" %}
+{% block title %}Viksit Andhra — Report a Complaint{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Voice &amp; Text Complaint</h2>
+  <div class="mic-stage">
+    <button id="mic" class="g-mic" type="button" aria-label="Speak your complaint">
+      <span class="g-ring" aria-hidden="true"></span>
+      <svg class="g-mic-icon" viewBox="0 0 24 24" width="44" height="44" aria-hidden="true">
+        <path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3z" fill="#4285F4"/>
+        <path d="M11 19v3h2v-3a6.98 6.98 0 0 0 5.93-6.02l-2.01-.28A5 5 0 0 1 12 17v2z" fill="#34A853"/>
+        <path d="M12 17a5 5 0 0 1-4.92-4.3l-2.01.28A6.98 6.98 0 0 0 11 19v-2z" fill="#FBBC05"/>
+        <rect x="10.9" y="18.8" width="2.2" height="3.2" rx="1" fill="#EA4335"/>
+      </svg>
+      <span class="g-dots" aria-hidden="true">
+        <i class="d1"></i>
+        <i class="d2"></i>
+        <i class="d3"></i>
+        <i class="d4"></i>
+      </span>
+    </button>
+  </div>
+  <p id="state" style="text-align:center;margin:4px 0 6px">Ready to listen</p>
+  <div style="text-align:center"><span id="detectedLang" class="detect-pill">Auto-detect: English / తెలుగు</span></div>
+  <p id="voiceModeHint" class="note" style="text-align:center;margin:0 0 8px"></p>
+  <div id="chat" class="chat-log" aria-live="polite"></div>
+  <div class="row">
+    <input id="text" placeholder="Or type here / ఇక్కడ టైప్ చేయండి" maxlength="1000">
+    <button id="sendBtn" type="button">Send</button>
+  </div>
+  <p class="note">The microphone is used only when you tap it. Your browser may send speech to its provider. For emergencies call 112.</p>
+</section>
+
+<section class="card">
+  <h3>Complaint Location</h3>
+  <button id="locateBtn" type="button" class="secondary">Use my location</button>
+  <p class="note">Tap the map or drag the marker to where the problem is, and enter a nearby landmark below.</p>
+  <input id="loc" placeholder="Landmark / area / ప్రాంతం" maxlength="200">
+  <p id="geoStatus" class="note" aria-live="polite" style="margin:4px 0 6px"></p>
+  <div id="map" class="map-box"></div>
+</section>
+
+<section class="card" id="summary" hidden>
+  <h3>Check Your Complaint</h3>
+  <label class="note" for="desc">Description</label>
+  <textarea id="desc" rows="3" maxlength="1000"></textarea>
+  <label class="note" for="cat">Category</label>
+  <select id="cat"></select>
+  <label class="note" for="pri">Priority (suggestion)</label>
+  <select id="pri">
+    <option>Low</option>
+    <option>Medium</option>
+    <option>High</option>
+    <option>Urgent</option>
+  </select>
+  <p id="info" class="note"></p>
+  <p class="note">Voice tip: say "change priority to high", "location is MVP Colony", "change category to roads", "yes" to submit, or "cancel" to start over.</p>
+  <div class="row">
+    <button type="button" class="secondary" onclick="quickPrompt('loc')">Fix location</button>
+    <button type="button" class="secondary" onclick="quickPrompt('pri')">Fix priority</button>
+    <button type="button" class="secondary" onclick="quickPrompt('cat')">Fix category</button>
+    <button type="button" class="danger" onclick="cancelDraft()">Cancel</button>
+    <button type="button" onclick="submitC()">Confirm and submit</button>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+for (const k in CAT) $('cat').add(new Option(CAT[k], k));
+
+let pos = null, token = '', draft = false, ai = '', map = null, mark = null, busy = false, lastGeocodedText = '';
+
+function add(text, me = false) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  if (me) p.className = 'me';
+  $('chat').append(p);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+function addTrackingLink(cid) {
+  const p = document.createElement('p');
+  p.append(T('Track it anytime: ', 'ఎప్పుడైనా ట్రాక్ చేయండి: '));
+  const a = document.createElement('a');
+  a.href = '/track?id=' + encodeURIComponent(cid);
+  a.textContent = cid;
+  p.append(a);
+  $('chat').append(p);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+function say(s) {
+  add(s);
+  speak(s);
+}
+
+fetchAppConfig().then(cfg => {
+  $('voiceModeHint').textContent = cfg.gemini_enabled
+    ? 'Gemini auto voice language detection is active (Telugu & English). Tap mic to start, tap again to finish.'
+    : 'Text auto-detects Telugu, English & Tanglish. Add GEMINI_API_KEY in .env for automatic Telugu/English voice transcription.';
+});
+
+$('mic').onclick = () => {
+  startAutoVoice({
+    onStart: () => { $('mic').classList.remove('processing'); $('mic').classList.add('on'); },
+    onEnd: () => {
+      $('mic').classList.remove('on');
+      if ($('state').textContent.startsWith('Listening') || $('state').textContent.startsWith('వింటోంది')) {
+        setVoiceState(T('Ready to listen', 'వినడానికి సిద్ధం'));
+      }
+    },
+    onStatus: msg => {
+      setVoiceState(msg);
+      const processing = /transcribing|processing|detecting|పరిశీలిస్తోంది/i.test(msg);
+      $('mic').classList.toggle('processing', processing);
+    },
+    onResult: transcript => {
+      $('mic').classList.remove('processing');
+      $('text').value = transcript;
+      send();
+    }
+  });
+};
+
+$('sendBtn').onclick = send;
+$('locateBtn').onclick = locate;
+$('text').onkeydown = e => { if (e.key === 'Enter') send(); };
+
+function resetDraft() {
+  draft = false;
+  token = '';
+  lastGeocodedText = '';
+  $('summary').hidden = true;
+  $('desc').value = '';
+  $('loc').value = '';
+  if ($('geoStatus')) $('geoStatus').textContent = '';
+}
+
+function cancelDraft() {
+  resetDraft();
+  say(T('Draft cancelled. Tell me your complaint whenever you are ready.', 'డ్రాఫ్ట్ రద్దు చేయబడింది. మీరు సిద్ధంగా ఉన్నప్పుడు మీ ఫిర్యాదు చెప్పండి.'));
+}
+
+function quickPrompt(kind) {
+  const msg = {
+    loc: T('Say or type the new location, for example: location is MVP Colony.', 'కొత్త ప్రదేశం చెప్పండి లేదా టైప్ చేయండి. ఉదాహరణకు: ప్రదేశం ఎంవిపి కాలనీ.'),
+    pri: T('Say or type the priority: Low, Medium, High, or Urgent.', 'ప్రాధాన్యత చెప్పండి లేదా టైప్ చేయండి: తక్కువ, మధ్యమం, ఎక్కువ, లేదా అత్యవసరం.'),
+    cat: T('Say or type the category: roads, water, drainage, garbage, streetlight, or electricity.', 'వర్గం చెప్పండి: రోడ్డు, నీరు, డ్రైనేజీ, చెత్త, వీధి దీపం, లేదా కరెంట్.')
+  }[kind];
+  say(msg);
+}
+
+async function send() {
+  const t = $('text').value.trim();
+  if (!t || busy) return;
+  $('text').value = '';
+  add(t, true);
+
+  if (langMode() === 'auto') setDetectedLang(detectClientLang(t));
+
+  if (/status|track|resolved|పరిస్థితి|పరిష్కర/i.test(t) || /VA[\s-]?\d{4}/i.test(t)) {
+    const id = parseComplaintId(t);
+    window.location.href = id ? '/track?id=' + encodeURIComponent(id) : '/track';
+    return;
+  }
+
+  if (draft) {
+    busy = true;
+    setVoiceState(T('Processing…', 'పరిశీలిస్తోంది…'));
+    try {
+      const r = await api('/api/correct', 'POST', {
+        text: t,
+        language: langMode(),
+        draft: {
+          description: $('desc').value,
+          category: $('cat').value,
+          priority: $('pri').value,
+          location: $('loc').value
+        }
+      });
+      if (langMode() === 'auto' && r.detected_language) setDetectedLang(r.detected_language);
+      if (r.action === 'confirm') { busy = false; return submitC(); }
+      if (r.action === 'cancel') { busy = false; return cancelDraft(); }
+      if (r.action === 'update' && r.updates) {
+        const changed = [];
+        if (r.updates.category) { $('cat').value = r.updates.category; changed.push(T('category', 'వర్గం')); }
+        if (r.updates.priority) { $('pri').value = r.updates.priority; changed.push(T('priority', 'ప్రాధాన్యత')); }
+        if (r.updates.location) {
+          $('loc').value = r.updates.location;
+          changed.push(T('location', 'ప్రదేశం'));
+          await geocodeAndPin(r.updates.location);
+        }
+        if (r.updates.description) { $('desc').value = r.updates.description; changed.push(T('description', 'వివరణ')); }
+        busy = false;
+        if ($('loc').value) return review(T(`Updated ${changed.join(', ')}. `, `${changed.join(', ')} మార్చబడింది. `));
+        return say(T(`Updated ${changed.join(', ')}. Where is the problem located?`, `${changed.join(', ')} మార్చబడింది. సమస్య ఎక్కడ ఉంది?`));
+      }
+      if (!$('loc').value) {
+        $('loc').value = t;
+        await geocodeAndPin(t);
+        busy = false;
+        return review();
+      }
+      say(T('You can say "change priority to high", "location is MVP Colony", "change category to water", "yes" to submit, or "cancel".',
+            'మీరు "ప్రాధాన్యత ఎక్కువ", "ప్రదేశం ఎంవిపి కాలనీ", "అవును", లేదా "రద్దు" అని చెప్పవచ్చు.'));
+    } catch (e) {
+      say(e.message);
+    }
+    busy = false;
+    setVoiceState(T('Ready to listen', 'వినడానికి సిద్ధం'));
+    return;
+  }
+
+  busy = true;
+  setVoiceState(T('Processing…', 'పరిశీలిస్తోంది…'));
+  try {
+    const a = await api('/api/chat', 'POST', { text: t, language: langMode() });
+    if (langMode() === 'auto' && a.detected_language) setDetectedLang(a.detected_language);
+    if (a.missing_field === 'description') {
+      busy = false;
+      setVoiceState(T('Ready to listen', 'వినడానికి సిద్ధం'));
+      return say(te() ? a.follow_up_te : a.follow_up_en);
+    }
+    draft = true;
+    token = Date.now() + '-' + Math.random();
+    ai = a.source;
+    $('desc').value = t;
+    $('cat').value = a.category;
+    $('pri').value = a.priority;
+    if (a.location) {
+      $('loc').value = a.location;
+      await geocodeAndPin(a.location);
+    }
+    if ($('loc').value) {
+      await review();
+    } else {
+      say(te() ? (a.follow_up_te || 'సమస్య ఉన్న ప్రాంతం లేదా గుర్తింపు ప్రదేశం చెప్పండి.')
+               : (a.follow_up_en || 'Where is the problem? Tell me an area or landmark.'));
+    }
+  } catch (e) {
+    say(e.message);
+  }
+  busy = false;
+  if ($('state').textContent.startsWith('Processing') || $('state').textContent.startsWith('పరిశీలిస్తోంది')) {
+    setVoiceState(T('Ready to listen', 'వినడానికి సిద్ధం'));
+  }
+}
+
+async function review(prefix = '') {
+  $('summary').hidden = false;
+  const [d, n] = DEPT[$('cat').value];
+  const p = $('pri').value;
+  const days = p === 'Urgent' ? 1 : p === 'High' ? Math.max(1, Math.floor(n / 2)) : n;
+  let dup = [];
+  try {
+    dup = (await api('/api/duplicates', 'POST', {
+      category: $('cat').value,
+      location: $('loc').value,
+      ...(pos || {})
+    })).ids || [];
+  } catch (e) {}
+
+  $('info').textContent =
+    `${d} | ${$('loc').value} | about ${days} day(s), prototype estimate | priority is a suggestion` +
+    (ai === 'rules' ? ' | rule-based fallback (AI unavailable)' : '') +
+    (dup.length ? ` | Possible duplicate: ${dup.join(', ')}. Submit only if yours is different or still needs reporting.` : '');
+
+  say(
+    prefix +
+    T(
+      `${$('cat').value} complaint: ${$('desc').value}. Location: ${$('loc').value}. Department: ${d}. Priority ${p}. About ${days} days. Say yes to submit, or tell me what to change.`,
+      `${CAT[$('cat').value].split('/')[1]} ఫిర్యాదు: ${$('desc').value}. ప్రదేశం: ${$('loc').value}. విభాగం: ${d}. ప్రాధాన్యత ${p}. సుమారు ${days} రోజులు. సరిగ్గా ఉంటే అవును అనండి, లేదంటే ఏది మార్చాలో చెప్పండి.`
+    ) +
+    (p === 'Urgent' ? T(' If life is in danger, call 112.', ' ప్రాణాపాయం ఉంటే 112 కు కాల్ చేయండి.') : '')
+  );
+}
+
+['cat', 'pri'].forEach(i => $(i).onchange = () => draft && $('loc').value && review());
+$('loc').onchange = async () => {
+  const val = $('loc').value.trim();
+  if (val) await geocodeAndPin(val);
+  if (draft && val) review();
+};
+$('loc').onkeydown = async e => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    const val = $('loc').value.trim();
+    if (val) await geocodeAndPin(val, true);
+    if (draft && val) review();
+  }
+};
+
+async function submitC() {
+  if (!draft || busy) return;
+  busy = true;
+  try {
+    const c = await api('/api/complaints', 'POST', {
+      confirmed: true,
+      token,
+      description: $('desc').value,
+      category: $('cat').value,
+      priority: $('pri').value,
+      location: $('loc').value,
+      language: effectiveLang(),
+      ...(pos || {})
+    });
+    resetDraft();
+    say(T(
+      `Registered and forwarded to the ${c.department} in our demonstration system. Your complaint ID is ${c.cid}`,
+      `మీ ఫిర్యాదు నమోదై మా నమూనా వ్యవస్థలో విభాగానికి పంపబడింది. మీ ఫిర్యాదు సంఖ్య ${c.cid}`
+    ));
+    addTrackingLink(c.cid);
+  } catch (e) {
+    say(e.message);
+  }
+  busy = false;
+}
+
+function place(lat, lng, label = 'Complaint location (drag to adjust)') {
+  pos = { lat, lng };
+  if (!map) return;
+  if (mark) {
+    mark.setLatLng([lat, lng]);
+  } else {
+    mark = L.marker([lat, lng], { draggable: true }).addTo(map).on('dragend', () => {
+      const p = mark.getLatLng();
+      pos = { lat: p.lat, lng: p.lng };
+      if ($('geoStatus')) {
+        $('geoStatus').textContent = T(
+          `Pin adjusted manually (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}).`,
+          `మార్కర్ మార్చబడింది (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}).`
+        );
+      }
+    });
+  }
+  mark.bindPopup(esc(label)).openPopup();
+}
+
+async function geocodeAndPin(locText, force = false) {
+  const q = String(locText || '').trim();
+  if (!q) return false;
+  if (!force && q.toLowerCase() === lastGeocodedText) return true;
+  if ($('geoStatus')) {
+    $('geoStatus').textContent = T(`Finding "${q}" on map…`, `మ్యాప్‌లో "${q}" వెతుకుతోంది…`);
+  }
+  try {
+    const r = await fetch('/api/geocode?q=' + encodeURIComponent(q));
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.found) {
+      lastGeocodedText = q.toLowerCase();
+      place(j.lat, j.lng, `📍 ${j.display_name} (drag to adjust)`);
+      if (map) {
+        map.setView([j.lat, j.lng], 16);
+        map.invalidateSize();
+      }
+      if ($('geoStatus')) {
+        $('geoStatus').textContent = T(
+          `Map moved to: ${j.display_name}. Drag the pin if needed.`,
+          `మ్యాప్ ఇక్కడికి మారింది: ${j.display_name}. అవసరమైతే మార్కర్‌ను జరపండి.`
+        );
+      }
+      return true;
+    }
+    if ($('geoStatus')) {
+      $('geoStatus').textContent = T(
+        `Could not locate "${q}" automatically. Tap the map or drag the pin.`,
+        `"${q}" మ్యాప్‌లో కనిపించలేదు. మ్యాప్‌పై నొక్కండి లేదా మార్కర్‌ను జరపండి.`
+      );
+    }
+  } catch (e) {
+    if ($('geoStatus')) {
+      $('geoStatus').textContent = T(
+        'Map search unavailable. Tap the map or drag the pin.',
+        'మ్యాప్ శోధన అందుబాటులో లేదు. మ్యాప్‌పై నొక్కండి లేదా మార్కర్‌ను జరపండి.'
+      );
+    }
+  }
+  return false;
+}
+
+function locate() {
+  if (!navigator.geolocation) {
+    return say(T('Location not available. Please type it.', 'లొకేషన్ అందలేదు. దయచేసి టైప్ చేయండి.'));
+  }
+  navigator.geolocation.getCurrentPosition(
+    p => {
+      place(p.coords.latitude, p.coords.longitude);
+      if (map) map.setView([pos.lat, pos.lng], 16);
+      say(T('Is this the problem location? If not, move the marker or type a landmark.',
+            'సమస్య ఇక్కడే ఉందా? లేకపోతే మార్కర్‌ను జరపండి లేదా ప్రదేశం టైప్ చేయండి.'));
+    },
+    () => say(T('Location not available. Please type it.', 'లొకేషన్ అందలేదు. దయచేసి టైప్ చేయండి.'))
+  );
+}
+
+if (window.L) {
+  map = L.map('map').setView([17.82, 83.35], 12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map);
+  map.on('click', e => place(e.latlng.lat, e.latlng.lng));
+} else {
+  $('map').textContent = 'Map unavailable. Type the location.';
+}
+</script>
+{% endblock %}

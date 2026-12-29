@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Viksit Andhra — About{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>About Viksit Andhra</h2>
+  <p><strong>Tagline:</strong> Your Voice, Your Complaint, Our Responsibility.</p>
+  <p>Many citizens struggle with long web forms, language barriers, and unclear complaint tracking. Viksit Andhra is a bilingual (Telugu + English) civic voice assistant prototype that lets anyone report issues by voice or text, verify the detected details and map pin, and track complaint progress with a unique ID.</p>
+</section>
+
+<section class="card">
+  <h3>How It Works</h3>
+  <ol>
+    <li>Tap the microphone or type your complaint in Telugu or English.</li>
+    <li>Review the detected category, department, priority, and location — fix anything by voice or form.</li>
+    <li>Pin the exact spot on the OpenStreetMap map, hear the summary read aloud, and confirm to submit.</li>
+    <li>Save your unique ID (like <code>VA-20261229-A7B3C2</code>) to track status anytime.</li>
+  </ol>
+</section>
+
+<section class="card">
+  <h3>Tech Stack (Free &amp; Beginner-Friendly)</h3>
+  <p>HTML, CSS, JavaScript, Python Flask, SQLite, Gemini API free tier (with rule-based fallback), Web Speech API, Speech Synthesis, Geolocation, Leaflet + OpenStreetMap.</p>
+</section>
+
+<section class="card">
+  <h3>Important Limitations</h3>
+  <ul>
+    <li><strong>Not an official government service.</strong> No complaint reaches a real authority.</li>
+    <li>Departments, priorities, and estimated resolution dates are prototype suggestions.</li>
+    <li>Voice recognition depends on browser support (works best in Google Chrome).</li>
+    <li>For real emergencies, always call <strong>112</strong>.</li>
+  </ul>
+</section>
+{% endblock %}

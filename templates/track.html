@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}Viksit Andhra — Track Complaint{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h2>Track Your Complaint</h2>
+  <p class="note">Type or speak your complaint ID (example: <code>VA-20261229-A7B3C2</code>) to check live database status.</p>
+  <div class="row">
+    <input id="cid" placeholder="VA-YYYYMMDD-XXXXXX" maxlength="32" aria-label="Complaint ID">
+    <button id="voiceTrackBtn" type="button" class="secondary" aria-label="Speak complaint ID">
+      <span class="mini-g-dots" aria-hidden="true"><i class="d1"></i><i class="d2"></i><i class="d3"></i><i class="d4"></i></span>
+      <span class="vt-label">🎤 Speak ID</span>
+    </button>
+    <button id="trackBtn" type="button">Track</button>
+    <button id="readBtn" type="button" class="secondary">Read aloud</button>
+  </div>
+  <p class="note">Voice tip: say “VA dash 20261229 dash A7B3C2” in English or Telugu. You can also say “read aloud” after loading a complaint.</p>
+  <div><span id="detectedLang" class="detect-pill">Auto-detect: English / తెలుగు</span></div>
+  <p id="state" class="note" aria-live="polite"></p>
+  <div id="result"></div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let statusText = '';
+
+$('trackBtn').onclick = track;
+$('readBtn').onclick = () => speak(statusText);
+$('cid').onkeydown = e => { if (e.key === 'Enter') track(); };
+
+$('voiceTrackBtn').onclick = () => {
+  startAutoVoice({
+    onStart: () => $('voiceTrackBtn').classList.add('mic-active'),
+    onEnd: () => $('voiceTrackBtn').classList.remove('mic-active'),
+    onStatus: setVoiceState,
+    onResult: transcript => {
+      if (langMode() === 'auto') setDetectedLang(detectClientLang(transcript));
+      if (/read|repeat|aloud|చదువు/i.test(transcript) && statusText) {
+        return speak(statusText);
+      }
+      const parsed = parseComplaintId(transcript);
+      if (parsed) {
+        $('cid').value = parsed;
+        setVoiceState(T(`Heard ID: ${parsed}`, `గుర్తించిన సంఖ్య: ${parsed}`));
+        track();
+      } else {
+        $('cid').value = transcript.trim().toUpperCase().slice(0, 32);
+        const msg = T(
+          `Heard "${transcript}". Could not find a full complaint ID like VA-YYYYMMDD-XXXXXX. Please edit or try again.`,
+          `"${transcript}" అని వినిపించింది. పూర్తి ఫిర్యాదు సంఖ్య (VA-YYYYMMDD-XXXXXX) కనిపించలేదు. దయచేసి సరిచేయండి లేదా మళ్ళీ చెప్పండి.`
+        );
+        setVoiceState(msg);
+        speak(msg);
+      }
+    }
+  });
+};
+
+async function track() {
+  const id = $('cid').value.trim().toUpperCase();
+  if (!id) {
+    statusText = T('Please enter a complaint ID.', 'దయచేసి ఫిర్యాదు సంఖ్య నమోదు చేయండి.');
+    $('result').textContent = statusText;
+    return speak(statusText);
+  }
+  $('cid').value = id;
+  try {
+    const c = await api('/api/complaints/' + encodeURIComponent(id));
+    if (langMode() === 'auto' && (c.language === 'te' || c.language === 'en')) {
+      setDetectedLang(c.language);
+    }
+    const idx = ST.indexOf(c.status);
+    const historyHtml = (c.history || []).map(h =>
+      `<div class="timeline-item"><div class="dot" style="background:${STATUS_COLOR[Math.max(0, ST.indexOf(h.status))]}"></div><div><strong>${esc(h.status)}</strong><br><span class="note">${esc(h.at)}${h.remarks ? ' — ' + esc(h.remarks) : ''}</span></div></div>`
+    ).join('');
+    const sampleBadge = c.is_sample ? `<span class="badge badge-sample">Fictional Sample</span> ` : '';
+
+    $('result').innerHTML = `
+      <div class="card result-card">
+        <div class="card-head">
+          <h3>${esc(c.cid)}</h3>
+          <div>${sampleBadge}<span class="badge" style="background:${STATUS_COLOR[Math.max(0, idx)]}">${esc(te() ? (STT[idx] || c.status) : c.status)}</span></div>
+        </div>
+        <p>
+          <strong>Department:</strong> ${esc(c.department)}<br>
+          <strong>Location:</strong> ${esc(c.location)}<br>
+          <strong>Priority:</strong> ${esc(c.priority)}<br>
+          <strong>Registered:</strong> ${esc(c.created)}<br>
+          <strong>Estimated (prototype):</strong> ${esc(c.due)}<br>
+          <strong>Latest update:</strong> ${esc(c.remarks || 'No remarks yet')}
+        </p>
+        <h4>Progress</h4>
+        <div class="steps-list">
+          ${ST.map((s, n) => `<div class="step-row ${n <= idx ? 'done' : ''}">${n <= idx ? '✅' : '⚪'} ${esc(te() ? STT[n] : s)}</div>`).join('')}
+        </div>
+        ${historyHtml ? `<h4>History</h4>${historyHtml}` : ''}
+      </div>`;
+
+    statusText = T(
+      `Complaint ${c.cid}, ${c.department}. Status ${c.status}. Registered ${c.created.slice(0, 10)}. Estimated ${c.due}. Update: ${c.remarks || 'none'}`,
+      `ఫిర్యాదు ${c.cid}, ${c.department}. పరిస్థితి: ${STT[idx] || c.status}. నమోదు తేదీ ${c.created.slice(0, 10)}. అంచనా తేదీ ${c.due}. తాజా సమాచారం: ${c.remarks || 'లేదు'}`
+    );
+    speak(statusText);
+  } catch (e) {
+    statusText = e.message;
+    $('result').innerHTML = `<p class="note">${esc(e.message)}</p>`;
+    speak(statusText);
+  }
+}
+
+const params = new URLSearchParams(window.location.search);
+if (params.get('id')) {
+  $('cid').value = params.get('id');
+  track();
+}
+</script>
+{% endblock %}
